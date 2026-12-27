@@ -52,3 +52,19 @@ When you've made modifications to the code that will result in a new "golden" st
 [test-runners]: https://github.com/exercism/automated-tests/blob/master/docs/introduction.md
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
 [exercism]: https://exercism.io
+
+## Run a program
+
+`./bin/build-program.sh <program-dir>` checks that `main.awk` in that folder parses, and prepares the file to run in `<program-dir>/.build`.
+It prints nothing if the program parses.
+Otherwise it prints gawk's syntax errors and exits with gawk's exit code.
+
+`./bin/run-program.sh <program-dir>` runs the prepared program once.
+A caller that runs one program several times calls `build-program.sh` once and `run-program.sh` each time.
+The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named pipes before it starts the script.
+The program inherits them, and its library uses them to send each call to the caller and read the reply.
+The program's output, error output and exit code are the same as with `gawk -f main.awk`.
+
+AWK gives a function no way to learn the line it was called from.
+So if the folder holds `preprocess.awk`, which belongs to the caller's library, `build-program.sh` runs it as `gawk -f preprocess.awk main.awk` and keeps what it prints as the file to run.
+The copy in `tests/data/program_maze` rewrites `move()` on line 7 into `move_at(7)`, and every line keeps its number.
