@@ -65,6 +65,8 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are the same as with `gawk -f main.awk`.
 
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+
 AWK gives a function no way to learn the line it was called from.
 So if the folder holds `preprocess.awk`, which belongs to the caller's library, `build-program.sh` runs it as `gawk -f preprocess.awk main.awk` and keeps what it prints as the file to run.
 The copy in `tests/data/program_maze` rewrites `move()` on line 7 into `move_at(7)`, and every line keeps its number.
