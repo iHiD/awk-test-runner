@@ -9,6 +9,7 @@
 # Output:
 # Nothing if the program parses.
 # Otherwise gawk's syntax errors on the error output, and gawk's exit code.
+# With INTEROP_CALLS set, each error is also sent on that pipe as @error_raised.
 # The file to run is left in .build/main.awk inside the folder.
 
 # Example:
@@ -19,14 +20,18 @@ if (($# < 1)); then
     exit 1
 fi
 
+# The image's gawk sends its errors on the calls pipe as @error_raised when WORLDS_FD names it.
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
+    export WORLDS_FD=9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\n' >&9
 fi
 
 cd "$1" || exit 1
 
 # --pretty-print parses the program without running it.
 gawk --pretty-print=/dev/null --file main.awk || exit
+unset WORLDS_FD
 
 mkdir -p .build
 

@@ -7,7 +7,7 @@ DATA_DIR='tests/data'
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     # bin/run-program.sh sends this line before the program starts.
-    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -148,4 +148,34 @@ run_program_with_replies() {
     [[ "$(grep -c '^@line_started' "$RECEIVED")" -eq 10000 ]]
     [[ "$(tail -n 1 "$RECEIVED")" == $'@lines_stopped\t3' ]]
     [[ "$output" == "20000" ]]
+}
+
+@test "build-program: a syntax error is sent as data, with the line of the code gawk shows" {
+    cat "$CALLS" > "$RECEIVED" &
+    INTEROP_CALLS="$CALLS" run "$BUILD_SCRIPT" "$DATA_DIR/program_syntax_error"
+    wait
+
+    [[ "$status" -ne 0 ]]
+    expected=$'@error_raised\tsyntax\t3\t\tunexpected newline or end of string\tfile\tmain.awk\traw\t  x = (1 +\\n          ^ unexpected newline or end of string\tstart_column\t11'
+    [[ "$(events)" == "$expected" ]]
+}
+
+@test "build-program: a function defined twice is sent as a compile error" {
+    printf '%s\n' '@include "maze"' 'function move() {' '}' 'BEGIN {' '}' > "$PROGRAM_DIR/main.awk"
+    cat "$CALLS" > "$RECEIVED" &
+    INTEROP_CALLS="$CALLS" run "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    wait
+
+    [[ "$status" -ne 0 ]]
+    [[ "$(events)" == $'@error_raised\tcompile\t2\t\tfunction name `move\' previously defined\tfile\tmain.awk' ]]
+}
+
+@test "run-program: a runtime error is sent with a frame for each call" {
+    printf '%s\n' 'function share(n, d) {' '  return n / d' '}' 'BEGIN {' '  people = 0' '  print share(10, people)' '}' > "$PROGRAM_DIR/main.awk"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies
+
+    [[ "$status" -eq 2 ]]
+    expected=$'@variable_changed\t5\tpeople\t0\n@line_started\t6\n@line_started\t2\n@variable_changed\t2\tn\t10\n@variable_changed\t2\td\t0\n@error_raised\truntime\t2\t\tdivision by zero attempted\n@error_frame_added\t2\tmain.awk\tshare\n@error_frame_added\t6\tmain.awk\tBEGIN'
+    [[ "$(events | sed 1d)" == "$expected" ]]
 }
