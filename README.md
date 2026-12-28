@@ -65,7 +65,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are the same as with `gawk -f main.awk`.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
 
 AWK gives a function no way to learn the line it was called from.
 So if the folder holds `preprocess.awk`, which belongs to the caller's library, `build-program.sh` runs it as `gawk -f preprocess.awk main.awk` and keeps what it prints as the file to run.
@@ -92,5 +92,12 @@ gawk has a hook that runs before each instruction, which its debugger uses.
 
 The events wait in a buffer, which is written to the pipe before each call into the world's library, and when the program ends.
 Code in the world's library and the interop layer isn't traced.
+
+`gawk/stdout.c` sends what the program prints as `@stdout_written`, with the line of `main.awk` that printed it.
+
+- When the program starts, it points stdout at an unlinked temporary file, so it catches every write, including the output of commands run by `system()`.
+- Before each new line, call and return, it sends what the file holds with the line that was running, and copies the text to the real stdout, where the engine finds it and cuts it out.
+- Output from a command started with `print | "cmd"` can arrive after its line has finished.
+  It is sent with the line that is running when it arrives, or with no line once the program has ended.
 
 To build gawk with the tracer on another machine, unpack https://ftp.gnu.org/gnu/gawk/gawk-5.3.2.tar.xz, copy `gawk/*.c` and `gawk/*.h` into it, apply any `gawk/*.patch` with `patch -p1`, and follow the `RUN` steps in the Dockerfile's first stage.
