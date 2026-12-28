@@ -65,7 +65,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are the same as with `gawk -f main.awk`.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.structured_errors`, separated by tabs.
 
 AWK gives a function no way to learn the line it was called from.
 So if the folder holds `preprocess.awk`, which belongs to the caller's library, `build-program.sh` runs it as `gawk -f preprocess.awk main.awk` and keeps what it prints as the file to run.
@@ -92,5 +92,18 @@ gawk has a hook that runs before each instruction, which its debugger uses.
 
 The events wait in a buffer, which is written to the pipe before each call into the world's library, and when the program ends.
 Code in the world's library and the interop layer isn't traced.
+
+`gawk/errors.c` sends each of gawk's errors as `@error_raised`, and `gawk/structured-errors.patch` calls it from gawk's `err()`, after gawk has printed the message.
+`bin/build-program.sh` sets `WORLDS_FD` while gawk checks the program, so the errors found there reach the caller too.
+
+- A syntax error has the kind `syntax`, with `file`, `start_column` and `raw`, which holds the two lines gawk prints.
+  When parsing stops at the end of a line, gawk counts the next line, so the error takes the line of the code that gawk shows.
+- Any other error that gawk finds before the program runs, such as a function defined twice or a file it can't include, has the kind `compile`.
+- A fatal error while the program runs has the kind `runtime`, then one `@error_frame_added` for each call in `main.awk` that is running, the innermost first.
+  The outermost frame names its rule, such as `BEGIN`.
+  What the program changed on the failing line is sent before the error.
+- If the caller stops the program with `SIGTERM`, it sends a `timeout` error with the line that was running and its frames.
+
+gawk's errors have no type, so the type is empty.
 
 To build gawk with the tracer on another machine, unpack https://ftp.gnu.org/gnu/gawk/gawk-5.3.2.tar.xz, copy `gawk/*.c` and `gawk/*.h` into it, apply any `gawk/*.patch` with `patch -p1`, and follow the `RUN` steps in the Dockerfile's first stage.

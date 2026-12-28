@@ -1,0 +1,19 @@
+--- a/msg.c
++++ b/msg.c
+@@ -102,10 +102,16 @@
+ 		(void) fprintf(stderr, "FNR=%ld) ", FNR);
+ 	}
+ 
++	/* Worlds: gawk/errors.c sends the error on the calls pipe as well */
++	extern void worlds_error(bool isfatal, const char *s, const char *emsg, va_list argp);
++	va_list worlds_args;
++	va_copy(worlds_args, argp);
+ 	(void) fprintf(stderr, "%s", s);
+ 	vfprintf(stderr, emsg, argp);
+ 	(void) fprintf(stderr, "\n");
+ 	(void) fflush(stderr);
++	worlds_error(isfatal, s, emsg, worlds_args);
++	va_end(worlds_args);
+ 
+ 	if (isfatal)
+ 		gawk_exit(EXIT_FATAL);
