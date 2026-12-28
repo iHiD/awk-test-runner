@@ -65,8 +65,32 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are the same as with `gawk -f main.awk`.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
 
 AWK gives a function no way to learn the line it was called from.
 So if the folder holds `preprocess.awk`, which belongs to the caller's library, `build-program.sh` runs it as `gawk -f preprocess.awk main.awk` and keeps what it prints as the file to run.
 The copy in `tests/data/program_maze` rewrites `move()` on line 7 into `move_at(7)`, and every line keeps its number.
+
+## The tracer built into gawk
+
+The image builds gawk 5.3.2 from source, with the files in `gawk/` added, in place of Ubuntu's gawk binary.
+Every `.c` file in `gawk/` is built into gawk, and every `.patch` file there is applied to gawk's source.
+gawk runs as usual unless `WORLDS_FD` names an open file, so the exercise tests are unaffected.
+`bin/run-program.sh` sets `WORLDS_FD` to the calls pipe.
+
+gawk has a hook that runs before each instruction, which its debugger uses.
+`gawk/worlds.c` registers itself on that hook, and for code in `main.awk` it sends:
+
+- `@line_started` before each line runs.
+  A loop on one line sends its line each time round.
+- `@variable_changed` for each variable that a line changed, before the next line starts.
+  It compares the program's globals and the current function's parameters and locals with the values it sent last.
+  An array element is sent as `name[1]` or `name["key"]`.
+  A string is shown in quotes, and a number as awk would turn it into a string, through `CONVFMT`.
+  A function's parameters are sent with its first line.
+- `@lines_stopped` after 10,000 lines, after which the program carries on untraced.
+
+The events wait in a buffer, which is written to the pipe before each call into the world's library, and when the program ends.
+Code in the world's library and the interop layer isn't traced.
+
+To build gawk with the tracer on another machine, unpack https://ftp.gnu.org/gnu/gawk/gawk-5.3.2.tar.xz, copy `gawk/*.c` and `gawk/*.h` into it, apply any `gawk/*.patch` with `patch -p1`, and follow the `RUN` steps in the Dockerfile's first stage.

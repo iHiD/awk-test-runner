@@ -7,7 +7,7 @@ DATA_DIR='tests/data'
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     # bin/run-program.sh sends this line before the program starts.
-    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n'
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -15,12 +15,23 @@ setup() {
     cp -r "$DATA_DIR/program_maze" "$PROGRAM_DIR"
 }
 
+# The world calls the program made, without the events that the tracer sends.
+calls() {
+    grep -v '^@' "$RECEIVED"
+}
+
+# The events that the tracer sent, without @launched.
+events() {
+    grep '^@' "$RECEIVED" | grep -v '^@launched'
+}
+
 # Stands in for the caller: runs the program, records each line it sends on the
 # calls pipe, and answers with the given replies in order.
 run_program_with_replies() {
     local replies=("$@")
     (
-        exec 3< "$CALLS" 4> "$REPLIES"
+        # Opening the replies pipe for reading too means a program that never reads it doesn't block this.
+        exec 3< "$CALLS" 4<> "$REPLIES"
         i=0
         while IFS= read -r line <&3; do
             echo "$line" >> "$RECEIVED"
@@ -57,8 +68,8 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok ok 'ok\ttrue' ok
 
-    expected="$LAUNCHED"$'program_started\t0\nmove\t5\nturn_left\t6\ncan_move\t7\nmove\t8'
-    [[ "$(< "$RECEIVED")" == "$expected" ]]
+    [[ "$(head -n 1 "$RECEIVED")"$'\n' == "$LAUNCHED" ]]
+    [[ "$(calls)" == $'program_started\t0\nmove\t5\nturn_left\t6\ncan_move\t7\nmove\t8' ]]
     [[ "$status" -eq 3 ]]
     [[ "$output" == "Setting off" ]]
 }
@@ -67,8 +78,7 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok ok 'ok\tfalse'
 
-    expected="$LAUNCHED"$'program_started\t0\nmove\t5\nturn_left\t6\ncan_move\t7'
-    [[ "$(< "$RECEIVED")" == "$expected" ]]
+    [[ "$(calls)" == $'program_started\t0\nmove\t5\nturn_left\t6\ncan_move\t7' ]]
 }
 
 @test "run-program: an error reply stops the program" {
@@ -76,7 +86,7 @@ run_program_with_replies() {
     run_program_with_replies ok 'error\thit_a_wall'
 
     [[ "$status" -eq 1 ]]
-    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'program_started\t0\nmove\t5' ]]
+    [[ "$(calls)" == $'program_started\t0\nmove\t5' ]]
 }
 
 @test "run-program: a done reply ends the program" {
@@ -84,7 +94,7 @@ run_program_with_replies() {
     run_program_with_replies ok ok done
 
     [[ "$status" -eq 0 ]]
-    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'program_started\t0\nmove\t5\nturn_left\t6' ]]
+    [[ "$(calls)" == $'program_started\t0\nmove\t5\nturn_left\t6' ]]
 }
 
 @test "run-program: an error at run time names its line" {
@@ -101,5 +111,41 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok done
 
-    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'program_started\t0\nmove\t0\nturn_left\t0' ]]
+    [[ "$(calls)" == $'program_started\t0\nmove\t0\nturn_left\t0' ]]
+}
+
+@test "run-program: each line is sent before it runs, between the calls" {
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies ok ok ok 'ok\ttrue' ok
+
+    expected=$'program_started\t0\n@line_started\t4\n@line_started\t5\nmove\t5\n@line_started\t6\nturn_left\t6\n@line_started\t7\ncan_move\t7\n@line_started\t8\nmove\t8\n@line_started\t9'
+    [[ "$(grep -v '^@launched' "$RECEIVED")" == "$expected" ]]
+}
+
+@test "run-program: a variable is sent with the line that changed it" {
+    printf '%s\n' '@include "maze"' 'function twice(n) {' '  return n * 2' '}' 'BEGIN {' '  steps = twice(1)' '  name = "bob"; parts[1] = 0.5' '  move()' '}' > "$PROGRAM_DIR/main.awk"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies ok ok
+
+    expected=$'@line_started\t6\n@line_started\t3\n@variable_changed\t3\tn\t1\n@variable_changed\t6\tsteps\t2\n@line_started\t7\n@variable_changed\t7\tname\t"bob"\n@variable_changed\t7\tparts[1]\t0.5\n@line_started\t8'
+    [[ "$(events)" == "$expected" ]]
+}
+
+@test "run-program: a loop on one line sends its line each time round" {
+    printf '%s\n' 'BEGIN {' '  while (i < 2) i++' '}' > "$PROGRAM_DIR/main.awk"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies
+
+    expected=$'@line_started\t2\n@variable_changed\t2\ti\t1\n@line_started\t2\n@variable_changed\t2\ti\t2\n@line_started\t2'
+    [[ "$(events)" == "$expected" ]]
+}
+
+@test "run-program: after 10,000 lines the program carries on untraced" {
+    printf '%s\n' 'BEGIN {' '  while (i < 20000)' '    i++' '  print i' '}' > "$PROGRAM_DIR/main.awk"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies
+
+    [[ "$(grep -c '^@line_started' "$RECEIVED")" -eq 10000 ]]
+    [[ "$(tail -n 1 "$RECEIVED")" == $'@lines_stopped\t3' ]]
+    [[ "$output" == "20000" ]]
 }
