@@ -7,7 +7,7 @@ DATA_DIR='tests/data'
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     # bin/run-program.sh sends this line before the program starts.
-    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\n'
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -118,7 +118,7 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok ok 'ok\ttrue' ok
 
-    expected=$'program_started\t0\n@line_started\t4\n@line_started\t5\nmove\t5\n@line_started\t6\nturn_left\t6\n@line_started\t7\ncan_move\t7\n@line_started\t8\nmove\t8\n@line_started\t9'
+    expected=$'program_started\t0\n@line_started\t4\n@stdout_written\t4\tSetting off\\n\n@line_started\t5\nmove\t5\n@line_started\t6\nturn_left\t6\n@line_started\t7\ncan_move\t7\n@line_started\t8\nmove\t8\n@line_started\t9'
     [[ "$(grep -v '^@launched' "$RECEIVED")" == "$expected" ]]
 }
 
@@ -146,7 +146,8 @@ run_program_with_replies() {
     run_program_with_replies
 
     [[ "$(grep -c '^@line_started' "$RECEIVED")" -eq 10000 ]]
-    [[ "$(tail -n 1 "$RECEIVED")" == $'@lines_stopped\t3' ]]
+    [[ "$(grep '^@lines_stopped' "$RECEIVED")" == $'@lines_stopped\t3' ]]
+    [[ "$(tail -n 1 "$RECEIVED")" == $'@stdout_written\t4\t20000\\n' ]]
     [[ "$output" == "20000" ]]
 }
 
@@ -178,4 +179,13 @@ run_program_with_replies() {
     [[ "$status" -eq 2 ]]
     expected=$'@variable_changed\t5\tpeople\t0\n@line_started\t6\n@line_started\t2\n@variable_changed\t2\tn\t10\n@variable_changed\t2\td\t0\n@error_raised\truntime\t2\t\tdivision by zero attempted\n@error_frame_added\t2\tmain.awk\tshare\n@error_frame_added\t6\tmain.awk\tBEGIN'
     [[ "$(events | sed 1d)" == "$expected" ]]
+}
+
+@test "run-program: what a line prints is sent with that line, and still reaches stdout" {
+    printf '%s\n' 'function greet(name) {' '  printf "hi %s\n", name' '}' 'BEGIN {' '  print "one"; print "two"' '  greet("bob")' '  system("echo child")' '}' > "$PROGRAM_DIR/main.awk"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies
+
+    [[ "$(events | grep '^@stdout_written')" == $'@stdout_written\t5\tone\\ntwo\\n\n@stdout_written\t2\thi bob\\n\n@stdout_written\t7\tchild\\n' ]]
+    [[ "$output" == $'one\ntwo\nhi bob\nchild' ]]
 }

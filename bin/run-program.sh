@@ -25,9 +25,10 @@ fi
 # the pipe until it closes also reads the program's calls.
 # The image's gawk has the Worlds tracer built in (see gawk/ and the Dockerfile).
 # WORLDS_FD tells it to send each line of main.awk, the variables it changes and its errors on this pipe.
+# It also sends what each line prints, and copies the text to stdout.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n' >&9
     export WORLDS_FD=9
 fi
 
